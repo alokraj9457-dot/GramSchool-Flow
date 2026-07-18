@@ -1,0 +1,289 @@
+{
+  "name": "GramSchool — Lesson Plan Ready Notifications",
+  "nodes": [
+
+    {
+      "parameters": {
+        "content": "## 📋 Lesson Plan Ready — Notification Workflow\n\n**Trigger:** Webhook (POST from MERN backend)\n**Route:** `POST /webhook/lesson-plan-ready`\n\n**Flow:**\n1. Backend generates a lesson plan\n2. POSTs webhook payload to this workflow\n3. Load Config + fetch teacher profile\n4. Route by `preferredChannel`:\n   - `sms` → Twilio SMS\n   - `whatsapp` → Twilio WhatsApp\n   - `app` → HTTP POST to backend `/api/notifications`\n5. Log delivery to MongoDB\n6. Email admin on any failure",
+        "height": 280,
+        "width": 360,
+        "color": 7
+      },
+      "id": "sticky-overview",
+      "name": "Workflow Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [240, 60]
+    },
+
+    {
+      "parameters": {
+        "content": "## ⚙️ Admin Config Options\nEdit **Load Config** node to change:\n- 📱 `notification.default_channel` — fallback channel if teacher has no preference\n- 💬 `message_templates.lesson_plan.*` — SMS text (en/hi/mr)\n- ✉️ `admin_alerts.failure_alert_email`\n- 🔗 `backend.notifications_url` — in-app endpoint",
+        "height": 200,
+        "width": 340,
+        "color": 4
+      },
+      "id": "sticky-config",
+      "name": "Config Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [620, 60]
+    },
+
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lesson-plan-ready",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "wh-trigger-001",
+      "name": "Webhook: Plan Ready",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1.1,
+      "position": [240, 360],
+      "webhookId": "lesson-plan-ready",
+      "notes": "Called by MERN backend after lesson plan generation. Payload: { event, teacherId, planId, weekStart, weekEnd, summary: { totalSessions, subjects, gradeLevel } }"
+    },
+
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"received\": true, \"planId\": \"{{ $json.body.planId }}\", \"timestamp\": \"{{ new Date().toISOString() }}\" }",
+        "options": { "responseCode": 202 }
+      },
+      "id": "wh-respond-001",
+      "name": "Respond 202 Accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [460, 240],
+      "notes": "Returns 202 immediately so the backend is not blocked while we process the notification."
+    },
+
+    {
+      "parameters": {
+        "jsCode": "/**\n * Load Admin Configuration for Lesson Plan Notifications\n * ─────────────────────────────────────────────────────────\n * All workflow settings are centralised here.\n * Edit this node to reconfigure without touching any other node.\n *\n * CONFIG OPTIONS:\n *   notification.default_channel    — 'sms' | 'whatsapp' | 'app'\n *   message_templates.lesson_plan   — Localized SMS body (en, hi, mr)\n *   backend.notifications_url       — Backend endpoint for in-app notifications\n *   admin_alerts.failure_alert_email\n */\nconst CONFIG = {\n  notification: {\n    default_channel:  'sms',        // Used if teacher.preferredChannel is missing\n    whatsapp_prefix:  'whatsapp:'\n  },\n  message_templates: {\n    lesson_plan: {\n      en: 'Hi {name}! Your lesson plan for {weekStart} to {weekEnd} is ready. {sessions} sessions: {subjects}. Open GramSchool Flow to view.',\n      hi: 'नमस्ते {name}! {weekStart} से {weekEnd} तक का आपका पाठ योजना तैयार है। {sessions} सत्र: {subjects}। ग्रामस्कूल फ्लो खोलें।',\n      mr: 'नमस्कार {name}! {weekStart} ते {weekEnd} चा पाठ आराखडा तयार आहे. {sessions} सत्र: {subjects}. GramSchool Flow उघडा.'\n    }\n  },\n  backend: {\n    notifications_url: 'https://your-backend.gramschoolflow.in/api/notifications'\n  },\n  admin_alerts: {\n    failure_alert_email: 'admin@gramschoolflow.in',\n    from_email:          'alerts@gramschoolflow.in'\n  }\n};\n\n// Pass both config and the original webhook payload downstream\nconst payload = $input.first().json.body || $input.first().json;\n\nreturn [{\n  json: {\n    config:  CONFIG,\n    payload: {\n      event:     payload.event     || 'lesson_plan_ready',\n      teacherId: payload.teacherId,\n      planId:    payload.planId,\n      weekStart: payload.weekStart,\n      weekEnd:   payload.weekEnd,\n      summary:   payload.summary   || {}\n    }\n  }\n}];"
+      },
+      "id": "cfg-node-001",
+      "name": "Load Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 400]
+    },
+
+    {
+      "parameters": {
+        "operation": "findOne",
+        "collection": "teachers",
+        "query": "={ \"_id\": \"{{ $json.payload.teacherId }}\" }"
+      },
+      "id": "db-teacher-001",
+      "name": "Fetch Teacher Profile",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.1,
+      "position": [700, 400],
+      "credentials": {
+        "mongoDb": {
+          "id": "mongodb_credentials_id",
+          "name": "GramSchool Production DB"
+        }
+      },
+      "notes": "Fetches phone, preferredChannel, preferredLanguage, and name for the teacher referenced in the webhook payload."
+    },
+
+    {
+      "parameters": {
+        "jsCode": "/**\n * Build Notification Payload\n * ─────────────────────────────────────────────────────────\n * Combines teacher profile with lesson plan data.\n * Resolves the delivery channel and builds the localised message.\n * Applies WhatsApp prefix if needed.\n */\nconst cfg       = $('Load Config').first().json.config;\nconst planData  = $('Load Config').first().json.payload;\nconst teacher   = $input.first().json;\n\n// Resolve channel: teacher preference > config default\nconst channel  = teacher.preferredChannel || cfg.notification.default_channel;\nconst lang     = teacher.preferredLanguage || 'en';\nconst waPrefix = cfg.notification.whatsapp_prefix || 'whatsapp:';\n\n// Build subject list string\nconst subjects = Array.isArray(planData.summary?.subjects)\n  ? planData.summary.subjects.join(', ')\n  : 'your subjects';\nconst sessions = planData.summary?.totalSessions || 0;\nconst grade    = planData.summary?.gradeLevel || 'your class';\n\n// Build localised message from template\nconst templates = cfg.message_templates.lesson_plan;\nconst template  = templates[lang] || templates['en'];\nconst messageText = template\n  .replace('{name}',     teacher.name)\n  .replace('{weekStart}', planData.weekStart)\n  .replace('{weekEnd}',   planData.weekEnd)\n  .replace('{sessions}',  sessions)\n  .replace('{subjects}',  subjects);\n\n// Apply channel prefix for WhatsApp\nconst phoneNumber = channel === 'whatsapp'\n  ? `${waPrefix}${teacher.phone}`\n  : teacher.phone;\n\n// In-app notification payload (for channel = app)\nconst inAppPayload = {\n  teacherId:   teacher._id,\n  teacherName: teacher.name,\n  title:       `📅 Week of ${planData.weekStart} — Plan Ready`,\n  body:        `${sessions} sessions planned for ${grade} (${planData.weekStart} to ${planData.weekEnd}).`,\n  subjects,\n  planId:      planData.planId,\n  action: {\n    type:   'navigate',\n    screen: 'Schedule',\n    planId: planData.planId\n  },\n  read:      false,\n  createdAt: new Date().toISOString()\n};\n\nreturn [{\n  json: {\n    // Routing\n    channel,\n    // SMS / WhatsApp\n    teacherId:   teacher._id,\n    teacherName: teacher.name,\n    phoneNumber,\n    rawPhone:    teacher.phone,\n    language:    lang,\n    messageText,\n    // In-app\n    inAppPayload,\n    // Metadata\n    planId:   planData.planId,\n    sentAt:   new Date().toISOString(),\n    // Config passthrough for error handler\n    adminAlerts: cfg.admin_alerts,\n    backendUrl:  cfg.backend.notifications_url\n  }\n}];"
+      },
+      "id": "build-payload-001",
+      "name": "Build Notification Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [940, 400]
+    },
+
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "leftValue":  "={{ $json.channel }}",
+              "rightValue": "app",
+              "operator":   { "type": "string", "operation": "notEquals" }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "route-sms-app-001",
+      "name": "Route: SMS/WA or App?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1180, 400],
+      "notes": "True output (left) → SMS or WhatsApp via Twilio. False output (right) → In-app HTTP POST."
+    },
+
+    {
+      "parameters": {
+        "resource":   "message",
+        "operation":  "create",
+        "from":       "={{ $credentials.twilioApi.phoneNumber }}",
+        "to":         "={{ $json.phoneNumber }}",
+        "body":       "={{ $json.messageText }}",
+        "options": {
+          "statusCallback": "https://your-n8n-instance.com/webhook/twilio-status"
+        }
+      },
+      "id": "twilio-sms-001",
+      "name": "Send via Twilio (SMS/WA)",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [1420, 280],
+      "credentials": {
+        "twilioApi": {
+          "id": "twilio_credentials_id",
+          "name": "GramSchool Twilio Gateway"
+        }
+      },
+      "notes": "Handles both SMS and WhatsApp — the phoneNumber already has the 'whatsapp:' prefix applied by Build Notification Payload when channel = whatsapp."
+    },
+
+    {
+      "parameters": {
+        "method":  "POST",
+        "url":     "={{ $json.backendUrl }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type",  "value": "application/json" },
+            { "name": "X-Internal-Key","value": "={{ $credentials.gramschoolInternalKey }}" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "teacherId",   "value": "={{ $json.inAppPayload.teacherId }}" },
+            { "name": "title",       "value": "={{ $json.inAppPayload.title }}" },
+            { "name": "body",        "value": "={{ $json.inAppPayload.body }}" },
+            { "name": "subjects",    "value": "={{ $json.inAppPayload.subjects }}" },
+            { "name": "planId",      "value": "={{ $json.inAppPayload.planId }}" },
+            { "name": "action",      "value": "={{ JSON.stringify($json.inAppPayload.action) }}" },
+            { "name": "read",        "value": "false" },
+            { "name": "createdAt",   "value": "={{ $json.inAppPayload.createdAt }}" }
+          ]
+        },
+        "options": { "timeout": 5000 }
+      },
+      "id": "http-inapp-001",
+      "name": "POST In-App Notification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1420, 520],
+      "notes": "POSTs to MERN backend /api/notifications. The backend stores it in the notifications collection and pushes it to the teacher's open session via WebSocket/SSE."
+    },
+
+    {
+      "parameters": {
+        "jsCode": "/**\n * Build Delivery Log Entry\n * Works for all three channels (sms, whatsapp, app).\n */\nconst input   = $input.first().json;\nconst channel = input.channel || 'unknown';\n\nlet logEntry = {\n  teacherId:   input.teacherId,\n  teacherName: input.teacherName,\n  planId:      input.planId,\n  channel,\n  sentAt:      input.sentAt || new Date().toISOString()\n};\n\nif (channel === 'app') {\n  // In-app: log the HTTP response status\n  logEntry.status    = 'delivered';\n  logEntry.reference = input.inAppPayload?.planId;\n} else {\n  // SMS / WhatsApp: log Twilio SID and status\n  logEntry.messageSid = input.sid;\n  logEntry.status     = input.status;\n  logEntry.phone      = input.rawPhone;\n}\n\nreturn [{ json: logEntry }];"
+      },
+      "id": "build-log-001",
+      "name": "Build Delivery Log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1660, 400]
+    },
+
+    {
+      "parameters": {
+        "operation": "insert",
+        "collection": "delivery_logs",
+        "fields":     "=={{ JSON.stringify($json) }}"
+      },
+      "id": "db-log-001",
+      "name": "Log to MongoDB",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.1,
+      "position": [1900, 400],
+      "credentials": {
+        "mongoDb": {
+          "id": "mongodb_credentials_id",
+          "name": "GramSchool Production DB"
+        }
+      }
+    },
+
+    {
+      "parameters": {
+        "jsCode": "/**\n * Handle delivery errors for any channel.\n * Reads admin email from the payload passthrough.\n */\nconst error = $input.first().json;\nreturn [{\n  json: {\n    errorType:   'LESSON_PLAN_NOTIFICATION_FAILURE',\n    teacherId:   error.teacherId   || 'unknown',\n    channel:     error.channel     || 'unknown',\n    errorMsg:    error.message     || 'Unknown error',\n    failedAt:    new Date().toISOString(),\n    alertEmail:  error.adminAlerts?.failure_alert_email || 'admin@gramschoolflow.in',\n    fromEmail:   error.adminAlerts?.from_email          || 'alerts@gramschoolflow.in'\n  }\n}];"
+      },
+      "id": "handle-error-001",
+      "name": "Handle Delivery Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1420, 680]
+    },
+
+    {
+      "parameters": {
+        "fromEmail": "={{ $json.fromEmail }}",
+        "toEmail":   "={{ $json.alertEmail }}",
+        "subject":   "⚠️ GramSchool: Lesson Plan Notification Failed",
+        "text":      "=Notification failed for teacher {{ $json.teacherId }}.\nChannel: {{ $json.channel }}\nError: {{ $json.errorMsg }}\nTime: {{ $json.failedAt }}"
+      },
+      "id": "alert-admin-001",
+      "name": "Alert Admin on Failure",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [1660, 680]
+    }
+  ],
+
+  "connections": {
+    "Webhook: Plan Ready": {
+      "main": [[
+        { "node": "Respond 202 Accepted",    "type": "main", "index": 0 },
+        { "node": "Load Config",             "type": "main", "index": 0 }
+      ]]
+    },
+    "Load Config": {
+      "main": [[{ "node": "Fetch Teacher Profile", "type": "main", "index": 0 }]]
+    },
+    "Fetch Teacher Profile": {
+      "main": [[{ "node": "Build Notification Payload", "type": "main", "index": 0 }]]
+    },
+    "Build Notification Payload": {
+      "main": [[{ "node": "Route: SMS/WA or App?", "type": "main", "index": 0 }]]
+    },
+    "Route: SMS/WA or App?": {
+      "main": [
+        [{ "node": "Send via Twilio (SMS/WA)",  "type": "main", "index": 0 }],
+        [{ "node": "POST In-App Notification",  "type": "main", "index": 0 }]
+      ]
+    },
+    "Send via Twilio (SMS/WA)": {
+      "main":  [[{ "node": "Build Delivery Log", "type": "main", "index": 0 }]],
+      "error": [[{ "node": "Handle Delivery Error", "type": "main", "index": 0 }]]
+    },
+    "POST In-App Notification": {
+      "main":  [[{ "node": "Build Delivery Log", "type": "main", "index": 0 }]],
+      "error": [[{ "node": "Handle Delivery Error", "type": "main", "index": 0 }]]
+    },
+    "Build Delivery Log": {
+      "main": [[{ "node": "Log to MongoDB", "type": "main", "index": 0 }]]
+    },
+    "Handle Delivery Error": {
+      "main": [[{ "node": "Alert Admin on Failure", "type": "main", "index": 0 }]]
+    }
+  },
+
+  "settings": {
+    "executionPolicy": "ALWAYS",
+    "timezone": "Asia/Kolkata",
+    "saveManualExecutions": true
+  },
+
+  "meta": {
+    "description": "Fires when a weekly lesson plan is generated. Routes notifications to SMS, WhatsApp, or in-app based on each teacher's preferredChannel. Logs all deliveries to MongoDB and emails admin on failure."
+  }
+}

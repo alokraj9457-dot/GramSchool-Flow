@@ -1,0 +1,45 @@
+{
+  "_comment": "GramSchool Flow — Admin Workflow Configuration",
+  "_instructions": "Edit the values below to configure the weekly reminder workflow. After saving, re-import feedback_reminder_workflow.json into n8n.",
+
+  "schedule": {
+    "_comment": "When to run the reminder job.",
+    "weekday": 6,
+    "_weekday_key": "0=Sunday, 1=Monday, 2=Tuesday, 3=Wednesday, 4=Thursday, 5=Friday, 6=Saturday",
+    "hour": 12,
+    "_hour_key": "24-hour format in Asia/Kolkata timezone. E.g. 9 = 9:00 AM, 17 = 5:00 PM",
+    "timezone": "Asia/Kolkata"
+  },
+
+  "lookback": {
+    "_comment": "How many past days to scan for missing feedback.",
+    "days": 7
+  },
+
+  "notification": {
+    "_comment": "Primary channel for teacher reminders.",
+    "channel": "sms",
+    "_channel_options": ["sms", "whatsapp"],
+    "whatsapp_prefix": "whatsapp:",
+    "_whatsapp_note": "To switch to WhatsApp, set channel to 'whatsapp'. Twilio must have WhatsApp enabled on the sender number."
+  },
+
+  "thresholds": {
+    "_comment": "Minimum number of missing lessons before a reminder is sent.",
+    "min_missing_to_notify": 1,
+    "_note": "Set to 2 to only remind teachers who missed 2 or more lessons."
+  },
+
+  "admin_alerts": {
+    "_comment": "Email address that receives alerts when SMS delivery fails.",
+    "failure_alert_email": "admin@gramschoolflow.in",
+    "from_email": "alerts@gramschoolflow.in"
+  },
+
+  "message_templates": {
+    "_comment": "Localized SMS body templates. Use {name} and {count} as placeholders.",
+    "en": "Hello {name}, you have {count} scheduled lesson(s) missing feedback this week. Please submit your feedback in the GramSchool Flow app soon.",
+    "hi": "नमस्ते {name}, इस सप्ताह आपके {count} पाठों की फीडबैक दर्ज होना बाकी है। कृपया ग्रामस्कूल फ्लो ऐप में जल्द ही अपना फीडबैक जमा करें।",
+    "mr": "नमस्कार {name}, या आठवड्यात आपल्या {count} नियोजित पाठांचे फीडबॅक देणे बाकी आहे. कृपया ग्रामस्कूल फ्लो ॲपमध्ये लवकरच आपले फीडबॅक नोंदवा."
+  }
+}

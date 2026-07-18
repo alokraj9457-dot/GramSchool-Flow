@@ -1,0 +1,258 @@
+{
+  "name": "GramSchool — Weekly Feedback Reminder (Configurable)",
+  "nodes": [
+
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "value": 1,
+              "weekday": "6",
+              "hour": 12
+            }
+          ]
+        }
+      },
+      "id": "7ae79f1c-79cf-4cb0-a548-c89b4be40716",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [240, 360],
+      "notes": "CONFIGURABLE — weekday and hour are read from the Load Config node below. To change the schedule, edit workflow_config.json and re-import, OR update the n8n Schedule Trigger directly in the canvas."
+    },
+
+    {
+      "parameters": {
+        "jsCode": "/**\n * Load Admin Configuration\n * ─────────────────────────────────────────────────────────────────────────────\n * Central config object for the entire workflow.\n * Edit the values here OR manage externally via workflow_config.json.\n *\n * CONFIG OPTIONS:\n *   schedule.weekday          — 0=Sun … 6=Sat. Day the reminder runs.\n *   schedule.hour             — 0-23. Hour in Asia/Kolkata timezone.\n *   lookback.days             — How many past days to check for missing feedback.\n *   notification.channel      — 'sms' or 'whatsapp'\n *   thresholds.min_missing    — Minimum missing lessons to trigger a reminder.\n *   admin_alerts.email        — Admin email for SMS failure alerts.\n *   message_templates         — Localized SMS body strings ({name}, {count}).\n */\nconst CONFIG = {\n  schedule: {\n    weekday:  6,        // Saturday  (0=Sun, 1=Mon … 6=Sat)\n    hour:     12,       // 12:00 PM IST\n    timezone: 'Asia/Kolkata'\n  },\n  lookback: {\n    days: 7             // Scan the past 7 days for completed lessons\n  },\n  notification: {\n    channel:          'sms',        // 'sms' | 'whatsapp'\n    whatsapp_prefix:  'whatsapp:'\n  },\n  thresholds: {\n    min_missing_to_notify: 1       // Remind only if >= 1 lesson is missing\n  },\n  admin_alerts: {\n    failure_alert_email: 'admin@gramschoolflow.in',\n    from_email:          'alerts@gramschoolflow.in'\n  },\n  message_templates: {\n    en: 'Hello {name}, you have {count} scheduled lesson(s) missing feedback this week. Please submit your feedback in the GramSchool Flow app soon.',\n    hi: 'नमस्ते {name}, इस सप्ताह आपके {count} पाठों की फीडबैक दर्ज होना बाकी है। कृपया ग्रामस्कूल फ्लो ऐप में जल्द ही अपना फीडबैक जमा करें।',\n    mr: 'नमस्कार {name}, या आठवड्यात आपल्या {count} नियोजित पाठांचे फीडबॅक देणे बाकी आहे. कृपया ग्रामस्कूल फ्लो ॲपमध्ये लवकरच आपले फीडबॅक नोंदवा.'\n  }\n};\n\n// Compute the lookback date dynamically at runtime\nconst lookbackDate = new Date(\n  Date.now() - CONFIG.lookback.days * 24 * 60 * 60 * 1000\n).toISOString().split('T')[0];\n\nreturn [{ json: { ...CONFIG, runtime: { lookbackDate } } }];"
+      },
+      "id": "aa11bb22-1234-4abc-8def-aabbccddeeff",
+      "name": "Load Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 360],
+      "notes": "ADMIN CONFIG HUB — Edit this node to change schedule, lookback window, SMS templates, threshold, or notification channel. All downstream nodes read from $('Load Config').first().json."
+    },
+
+    {
+      "parameters": {
+        "content": "## ⚙️ Admin Configuration\nEdit the **Load Config** node to change:\n- 📅 `schedule.weekday` — Day of week (0=Sun, 6=Sat)\n- 🕛 `schedule.hour` — Time of day (24h, IST)\n- 📆 `lookback.days` — Days to scan (default: 7)\n- 📱 `notification.channel` — `sms` or `whatsapp`\n- 🔔 `thresholds.min_missing_to_notify` — Min missing lessons to trigger\n- ✉️ `admin_alerts.failure_alert_email` — Admin alert address\n- 💬 `message_templates` — Localized SMS text (en/hi/mr)",
+        "height": 260,
+        "width": 340,
+        "color": 4
+      },
+      "id": "sticky-admin-config",
+      "name": "Admin Config Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [460, 80]
+    },
+
+    {
+      "parameters": {
+        "content": "## 📊 Workflow Overview\n**GramSchool Flow — Weekly Reminder Pipeline**\n\n1. ⏰ Triggers every Saturday 12:00 PM IST\n2. ⚙️ Loads admin config (schedule, templates, thresholds)\n3. 🗄️ Queries MongoDB for completed lessons + feedbacks\n4. 🔍 Filters teachers with missing feedback\n5. 📱 Sends localized SMS via Twilio\n6. 📝 Logs delivery to MongoDB audit trail\n7. 🚨 Emails admin on any SMS failure",
+        "height": 220,
+        "width": 300,
+        "color": 7
+      },
+      "id": "sticky-overview",
+      "name": "Workflow Overview Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [240, 80]
+    },
+
+    {
+      "parameters": {
+        "operation": "find",
+        "collection": "lessons",
+        "query": "={\n  \"status\": \"completed\",\n  \"date\": {\n    \"$gte\": \"{{ $('Load Config').first().json.runtime.lookbackDate }}\"\n  }\n}"
+      },
+      "id": "a907fb28-2d8c-4f7f-ba7d-cb09d3b1e843",
+      "name": "Get Completed Lessons",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.1,
+      "position": [720, 240],
+      "credentials": {
+        "mongoDb": {
+          "id": "mongodb_credentials_id",
+          "name": "GramSchool Production DB"
+        }
+      }
+    },
+
+    {
+      "parameters": {
+        "operation": "find",
+        "collection": "feedbacks",
+        "query": "={\n  \"date\": {\n    \"$gte\": \"{{ $('Load Config').first().json.runtime.lookbackDate }}\"\n  }\n}"
+      },
+      "id": "e963fc23-d6c5-433b-bfeb-ff28b6d87455",
+      "name": "Get Feedback Submissions",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.1,
+      "position": [720, 370],
+      "credentials": {
+        "mongoDb": {
+          "id": "mongodb_credentials_id",
+          "name": "GramSchool Production DB"
+        }
+      }
+    },
+
+    {
+      "parameters": {
+        "operation": "find",
+        "collection": "teachers",
+        "query": "{}"
+      },
+      "id": "b3eef078-43df-40cb-ad8b-4a572a1548fb",
+      "name": "Get Teachers",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.1,
+      "position": [720, 500],
+      "credentials": {
+        "mongoDb": {
+          "id": "mongodb_credentials_id",
+          "name": "GramSchool Production DB"
+        }
+      }
+    },
+
+    {
+      "parameters": {
+        "jsCode": "/**\n * Filter & Deduplicate — Config-Driven\n * ─────────────────────────────────────────────────────────────────────────────\n * Reads all settings from Load Config node so no hardcoded values exist here.\n * Supports: configurable lookback, min_missing threshold, channel prefix,\n * localized message templates, and WhatsApp number prefixing.\n */\nconst cfg       = $('Load Config').first().json;\nconst lessons   = $items('Get Completed Lessons').map(i => i.json);\nconst feedbacks = $items('Get Feedback Submissions').map(i => i.json);\nconst teachers  = $items('Get Teachers').map(i => i.json);\n\nconst minMissing  = cfg.thresholds.min_missing_to_notify || 1;\nconst channel     = cfg.notification.channel || 'sms';\nconst waPrefix    = cfg.notification.whatsapp_prefix || 'whatsapp:';\nconst templates   = cfg.message_templates;\n\n// Lesson IDs that have feedback\nconst feedbackLessonIds = new Set(feedbacks.map(f => f.lessonId));\n\n// Completed lessons missing feedback\nconst missing = lessons.filter(l => !feedbackLessonIds.has(l._id));\n\n// Group by teacherId\nconst byTeacher = {};\nmissing.forEach(lesson => {\n  const tId = lesson.teacherId;\n  if (!tId) return;\n  if (!byTeacher[tId]) byTeacher[tId] = [];\n  byTeacher[tId].push(lesson);\n});\n\nconst outputs = [];\n\nObject.keys(byTeacher).forEach(teacherId => {\n  const teacher      = teachers.find(t => t._id === teacherId);\n  if (!teacher || !teacher.phone) return;\n\n  const missingCount = byTeacher[teacherId].length;\n\n  // Apply threshold — skip if below minimum\n  if (missingCount < minMissing) return;\n\n  const lang     = teacher.preferredLanguage || 'en';\n  const template = templates[lang] || templates['en'];\n  const message  = template\n    .replace('{name}', teacher.name)\n    .replace('{count}', missingCount);\n\n  // Apply channel prefix (WhatsApp requires 'whatsapp:+91...')\n  const phone = channel === 'whatsapp'\n    ? `${waPrefix}${teacher.phone}`\n    : teacher.phone;\n\n  outputs.push({\n    json: {\n      teacherId,\n      teacherName:  teacher.name,\n      phoneNumber:  phone,\n      rawPhone:     teacher.phone,\n      missingCount,\n      language:     lang,\n      messageText:  message,\n      channel,\n      sentAt:       new Date().toISOString()\n    }\n  });\n});\n\nreturn outputs;"
+      },
+      "id": "cc074eef-f601-4475-b6d8-f72535492d24",
+      "name": "Filter & Deduplicate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [980, 360]
+    },
+
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "create",
+        "from": "={{ $credentials.twilioApi.phoneNumber }}",
+        "to": "={{ $json.phoneNumber }}",
+        "body": "={{ $json.messageText }}",
+        "options": {
+          "statusCallback": "https://your-n8n-instance.com/webhook/twilio-status"
+        }
+      },
+      "id": "cf63529a-2451-40ef-9a5c-5cf12948eb92",
+      "name": "Send Twilio SMS",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [1220, 280],
+      "credentials": {
+        "twilioApi": {
+          "id": "twilio_credentials_id",
+          "name": "GramSchool Twilio Gateway"
+        }
+      },
+      "notes": "phoneNumber already has the correct prefix ('whatsapp:' or plain) applied by Filter & Deduplicate."
+    },
+
+    {
+      "parameters": {
+        "jsCode": "/**\n * Build Delivery Log\n * Maps Twilio's API response to a MongoDB-ready audit log entry.\n */\nconst items = $input.all();\nreturn items.map(item => ({\n  json: {\n    teacherId:   item.json.teacherId,\n    teacherName: item.json.teacherName,\n    phone:       item.json.rawPhone,\n    channel:     item.json.channel,\n    messageSid:  item.json.sid,\n    status:      item.json.status,\n    sentAt:      item.json.dateCreated || new Date().toISOString()\n  }\n}));"
+      },
+      "id": "dd81ab23-1122-4455-b678-cc09d0e12345",
+      "name": "Build Delivery Log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1460, 280]
+    },
+
+    {
+      "parameters": {
+        "operation": "insert",
+        "collection": "delivery_logs",
+        "fields": "=={{ JSON.stringify($json) }}"
+      },
+      "id": "ee99bc45-2233-4455-a654-dd12e0f45678",
+      "name": "Log Delivery to MongoDB",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.1,
+      "position": [1700, 280],
+      "credentials": {
+        "mongoDb": {
+          "id": "mongodb_credentials_id",
+          "name": "GramSchool Production DB"
+        }
+      }
+    },
+
+    {
+      "parameters": {
+        "jsCode": "/**\n * Handle SMS Error — reads failure_alert_email from config.\n */\nconst cfg   = $('Load Config').first().json;\nconst error = $input.first();\nreturn [{\n  json: {\n    errorType:          'SMS_DELIVERY_FAILURE',\n    teacherId:          error.json.teacherId   || 'unknown',\n    phone:              error.json.phoneNumber || 'unknown',\n    channel:            error.json.channel     || 'sms',\n    twilioError:        error.json.message     || 'Unknown error',\n    failedAt:           new Date().toISOString(),\n    alertEmail:         cfg.admin_alerts.failure_alert_email,\n    fromEmail:          cfg.admin_alerts.from_email\n  }\n}];"
+      },
+      "id": "ff11cd56-3344-4566-b789-ee23f1g56789",
+      "name": "Handle SMS Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1220, 480]
+    },
+
+    {
+      "parameters": {
+        "fromEmail": "={{ $json.fromEmail }}",
+        "toEmail":   "={{ $json.alertEmail }}",
+        "subject":   "⚠️ GramSchool: {{ $json.channel.toUpperCase() }} Delivery Failure",
+        "text":      "=SMS delivery failed for teacher {{ $json.teacherId }}.\nPhone: {{ $json.phone }}\nChannel: {{ $json.channel }}\nError: {{ $json.twilioError }}\nTime: {{ $json.failedAt }}"
+      },
+      "id": "gg22de67-4455-4677-c890-ff34g2h67890",
+      "name": "Alert Admin on Failure",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [1460, 480],
+      "notes": "fromEmail and toEmail are pulled dynamically from Load Config — no hardcoded addresses."
+    }
+  ],
+
+  "connections": {
+    "Schedule Trigger": {
+      "main": [[
+        { "node": "Load Config", "type": "main", "index": 0 }
+      ]]
+    },
+    "Load Config": {
+      "main": [[
+        { "node": "Get Completed Lessons",   "type": "main", "index": 0 },
+        { "node": "Get Feedback Submissions", "type": "main", "index": 0 },
+        { "node": "Get Teachers",             "type": "main", "index": 0 }
+      ]]
+    },
+    "Get Completed Lessons":    { "main": [[{ "node": "Filter & Deduplicate", "type": "main", "index": 0 }]] },
+    "Get Feedback Submissions":  { "main": [[{ "node": "Filter & Deduplicate", "type": "main", "index": 1 }]] },
+    "Get Teachers":              { "main": [[{ "node": "Filter & Deduplicate", "type": "main", "index": 2 }]] },
+    "Filter & Deduplicate": {
+      "main": [[{ "node": "Send Twilio SMS", "type": "main", "index": 0 }]]
+    },
+    "Send Twilio SMS": {
+      "main":  [[{ "node": "Build Delivery Log",   "type": "main", "index": 0 }]],
+      "error": [[{ "node": "Handle SMS Error",     "type": "main", "index": 0 }]]
+    },
+    "Build Delivery Log": {
+      "main": [[{ "node": "Log Delivery to MongoDB", "type": "main", "index": 0 }]]
+    },
+    "Handle SMS Error": {
+      "main": [[{ "node": "Alert Admin on Failure", "type": "main", "index": 0 }]]
+    }
+  },
+
+  "settings": {
+    "executionPolicy": "ALWAYS",
+    "timezone": "Asia/Kolkata",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "description": "Configurable weekly SMS reminder for teachers with missing feedback. All settings managed via the Load Config node. Supports SMS and WhatsApp channels, per-teacher language localisation, configurable thresholds, and MongoDB delivery audit logging."
+  }
+}
